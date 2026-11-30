@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRISM — LLM-enriched alert pipeline</title>
+<meta name="description" content="Real-time security alert triage pipeline with LLM enrichment and prompt-injection defence.">
+<link rel="stylesheet" href="/static/css/app.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='11' fill='none' stroke='%2300a888' stroke-width='3'/></svg>">
+</head>
+<body>
+<div class="app">
+
+  <header>
+    <div class="brand">
+      <h1>Prism</h1>
+      <span class="tag">LLM-enriched alert pipeline</span>
+    </div>
+    <div class="live"><span class="dot" id="liveDot"></span><span id="liveText">connecting</span></div>
+    <span class="spacer"></span>
+    <span class="chip" id="providerChip">provider <b>—</b></span>
+    <span class="chip" id="gateChip">gate <b>—</b></span>
+    <span class="chip" id="queueChip">queue <b>0</b></span>
+    <span class="chip" id="costChip">spend <b>$0</b></span>
+    <button class="ctl hot" id="btnInject" title="Emit an alert carrying prompt-injection content">inject attack</button>
+    <button class="ctl" id="btnChain" title="Emit a three-stage exfiltration chain">exfil chain</button>
+    <button class="ctl" id="btnPause">pause feed</button>
+  </header>
+
+  <section class="flow">
+    <canvas id="flowCanvas" aria-label="Animated pipeline flow: alerts travelling through ingest, normalize, score and gate, LLM triage, safety clamp, published"></canvas>
+    <div class="hint" id="scenarioCount"></div>
+  </section>
+
+  <section class="stats">
+    <div class="tile good">
+      <div class="k">model calls avoided</div>
+      <div class="v"><span id="statSaved">0</span><span class="u">%</span></div>
+      <div class="sub" id="statSavedSub">0 model calls / 0 alerts</div>
+    </div>
+    <div class="tile">
+      <div class="k">alerts / min</div>
+      <div class="v" id="statRate">0</div>
+      <div class="sub">live ingest rate</div>
+    </div>
+    <div class="tile">
+      <div class="k">p95 pipeline latency</div>
+      <div class="v"><span id="statP95">0</span><span class="u">ms</span></div>
+      <div class="sub">ingest to published</div>
+    </div>
+    <div class="tile" id="tileInj">
+      <div class="k">injection attempts</div>
+      <div class="v" id="statInj">0</div>
+      <div class="sub" id="statInjSub">0 verdict clamps applied</div>
+    </div>
+    <div class="tile">
+      <div class="k">active incidents</div>
+      <div class="v" id="statInc">0</div>
+      <div class="sub" id="statIncSub">0% cache hit rate</div>
+    </div>
+  </section>
+
+  <main>
+    <section class="panel">
+      <div class="phead">
+        <h2>Live triage stream</h2>
+        <span class="count" id="streamCount">0 shown</span>
+        <span class="spacer"></span>
+        <div class="filters">
+          <button class="f on" data-sev="all">all</button>
+          <button class="f" data-sev="critical">critical</button>
+          <button class="f" data-sev="high">high</button>
+          <button class="f" data-sev="medium">medium</button>
+          <button class="f" data-sev="injection">injection</button>
+        </div>
+      </div>
+      <div class="scroll" id="stream"><div class="empty">waiting for alerts…</div></div>
+    </section>
+
+    <section class="panel">
+      <div class="widget">
+        <h3>Severity distribution</h3>
+        <div class="dist" id="dist"></div>
+      </div>
+      <div class="widget">
+        <h3>Top ATT&amp;CK techniques</h3>
+        <div class="tech" id="tech"><div class="empty">no techniques mapped yet</div></div>
+      </div>
+      <div class="phead" style="border-top:1px solid var(--ring)">
+        <h2>Correlated incidents</h2>
+        <span class="count" id="incCount">0</span>
+      </div>
+      <div class="scroll" id="incidents" style="padding:0 20px">
+        <div class="empty">no active incidents</div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Alert detail">
+  <div class="dhead" id="dHead"></div>
+  <div class="dbody" id="dBody"></div>
+</aside>
+
+<button id="closeDrawer" style="display:none"></button>
+<script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
