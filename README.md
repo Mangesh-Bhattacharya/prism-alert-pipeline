@@ -72,11 +72,45 @@ $ prism evaluate
 ## Quick start
 
 No API key required — the default provider is a deterministic rules engine, so
-the whole system runs offline.
+the whole system runs offline. Requires Python 3.11+ on Linux, macOS or Windows,
+or just Docker.
+
+### With Docker (recommended)
 
 ```bash
-pip install -e .
-prism serve                 # http://127.0.0.1:8000
+docker compose up --build   # http://localhost:8000
+```
+
+That builds the image, starts PRISM with a persistent volume for its database,
+and reports `healthy` once the API answers. Settings come from your shell or a
+`.env` file — copy `.env.example` to `.env` to change the provider, port or
+traffic rate. Without Compose:
+
+```bash
+docker build -t prism .
+docker run --rm -p 8000:8000 -v prism-data:/data prism
+```
+
+Fully local model, no data leaving the machine:
+
+```bash
+PRISM_PROVIDER=ollama docker compose --profile ollama up --build
+docker compose exec ollama ollama pull llama3.1:8b    # once
+```
+
+Run the test suite and both evaluations inside a clean image:
+
+```bash
+docker build --target test .
+```
+
+### With Python
+
+```bash
+python -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+prism serve                    # http://127.0.0.1:8000
 ```
 
 The dashboard streams synthetic SOC traffic immediately. Two buttons matter:
@@ -97,7 +131,7 @@ PRISM_PROVIDER=ollama    PRISM_MODEL=llama3.1:8b prism serve   # fully local
 Run the tests and the evaluation:
 
 ```bash
-pytest -q                      # 61 tests
+pytest -q                      # 64 tests
 prism evaluate                 # scores the configured provider
 prism evaluate --adversarial   # scores the pipeline against a compromised model
 ```
@@ -205,6 +239,10 @@ curl -X POST localhost:8000/api/ingest -H 'content-type: application/json' -d '{
 | `PRISM_CORRELATE_WINDOW` | `900` | incident correlation window (s) |
 | `PRISM_RATE` | `0.8` | synthetic alerts per second |
 | `PRISM_GENERATOR` | `1` | set `0` to accept only real ingest |
+| `PRISM_HOST` / `PRISM_PORT` | `127.0.0.1` / `8000` | bind address (the Docker image binds `0.0.0.0`) |
+| `PRISM_DB` | `data/prism.db` | SQLite path (`/data/prism.db` in Docker) |
+| `PRISM_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama endpoint (`http://ollama:11434` under Compose) |
+| `PRISM_HOST_PORT` | `8000` | Compose only: host port the dashboard is published on |
 
 ---
 
@@ -267,8 +305,11 @@ prism/
     providers.py   anthropic / openai / ollama
     cache.py       semantic triage cache
   api/             FastAPI app, WebSocket bus
-web/               dashboard (no build step)
-tests/             61 tests
+  web/             dashboard (no build step), shipped inside the package
+tests/             64 tests
+Dockerfile         runtime image + a test stage
+docker-compose.yml PRISM, plus optional Ollama (--profile ollama)
+.github/workflows/ CI: tests on Linux/macOS/Windows x Python 3.11-3.13, wheel and Docker smoke tests
 ```
 
 MIT licensed.
