@@ -19,7 +19,9 @@ from ..sources import scenarios
 from ..sources.generator import AlertGenerator
 from ..store import Store
 
-WEB_DIR = Path(__file__).resolve().parents[2] / "web"
+# The dashboard ships inside the package so it is present after any install
+# (editable, wheel, or Docker), not only when running from a source checkout.
+WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

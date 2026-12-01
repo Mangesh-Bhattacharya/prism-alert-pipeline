@@ -1,0 +1,48 @@
+# PRISM with Docker Compose.
+#
+#   docker compose up --build                     # offline rules engine, no API key
+#   docker compose --profile ollama up --build    # adds a local Ollama model server
+#
+# Settings are read from your shell or from a .env file next to this one
+# (copy .env.example to .env). Nothing here needs editing.
+
+services:
+  prism:
+    build:
+      context: .
+      target: runtime
+    image: prism-alert-pipeline:latest
+    container_name: prism
+    ports:
+      - "${PRISM_HOST_PORT:-8000}:8000"
+    environment:
+      PRISM_PROVIDER: ${PRISM_PROVIDER:-heuristic}
+      PRISM_MODEL: ${PRISM_MODEL:-}
+      PRISM_API_KEY: ${PRISM_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      PRISM_OLLAMA_HOST: ${PRISM_OLLAMA_HOST:-http://ollama:11434}
+      PRISM_GATE_MIN_SCORE: ${PRISM_GATE_MIN_SCORE:-25}
+      PRISM_BUDGET_USD_HOUR: ${PRISM_BUDGET_USD_HOUR:-1.0}
+      PRISM_SUPPRESS_WINDOW: ${PRISM_SUPPRESS_WINDOW:-300}
+      PRISM_CORRELATE_WINDOW: ${PRISM_CORRELATE_WINDOW:-900}
+      PRISM_RATE: ${PRISM_RATE:-0.8}
+      PRISM_GENERATOR: ${PRISM_GENERATOR:-1}
+    volumes:
+      - prism-data:/data
+    restart: unless-stopped
+
+  # Optional local model server. Enable with --profile ollama, set
+  # PRISM_PROVIDER=ollama, then pull a model once:
+  #   docker compose exec ollama ollama pull llama3.1:8b
+  ollama:
+    image: ollama/ollama:latest
+    container_name: prism-ollama
+    profiles: ["ollama"]
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+
+volumes:
+  prism-data:
+  ollama-models:
