@@ -3,9 +3,12 @@
 Real-time triage for SOC alerts: deterministic scoring first, an LLM second,
 and a safety layer that assumes the model can be lied to.
 
-**[Live demo →](https://mangesh-bhattacharya.github.io/prism-alert-pipeline/)** — the dashboard replaying a
-recorded run of the real pipeline (GitHub Pages is static, so there is no backend there; see
-[Static demo](#static-demo)). Run `prism serve` locally for the live version.
+**[Live demo →](https://mangesh-bhattacharya.github.io/prism-alert-pipeline/)** — the dashboard on GitHub Pages,
+connected to the hosted PRISM backend (FastAPI + WebSocket + SQLite). The backend runs on a free tier
+that sleeps when idle, so the page replays a recorded run for the minute it takes to wake, then
+switches to the live stream. See [Deployment](#deployment).
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Mangesh-Bhattacharya/prism-alert-pipeline)
 
 ![dashboard](docs/dashboard.png)
 
@@ -72,6 +75,38 @@ $ prism evaluate
 ```
 
 ---
+
+## Deployment
+
+```
+GitHub Pages (static dashboard)  ──HTTPS / WSS──▶  Render web service (Docker)
+  index.html, css, js                                FastAPI API + WebSocket bus
+  replay recording while backend wakes               pipeline workers
+                                                     SQLite: alerts, incidents, triage cache
+```
+
+- **Backend**: `Dockerfile` (slim base image, non-root user, healthcheck) and `render.yaml` (Render
+  Blueprint, free plan). Click the button above, or Render → New → Blueprint → this repo.
+- **Frontend**: set a repository variable `PRISM_API_URL` (Settings → Secrets and variables →
+  Actions → Variables) to the Render URL. The Pages workflow writes it into the dashboard.
+
+### Hardening for a public backend (`PRISM_PUBLIC=1`)
+
+| Control | Why |
+|---|---|
+| CORS and WebSocket `Origin` checked against `PRISM_CORS_ORIGINS` | another site cannot embed the stream or drive the API from a visitor's browser |
+| `POST /api/ingest` needs `Authorization: Bearer $PRISM_INGEST_TOKEN` (constant-time compare); disabled if unset | anonymous ingest would let anyone write into the store |
+| `/api/generator/*` returns 403; **pause** pauses only the viewer's own stream | the feed is shared, so one visitor must not stop it for everyone |
+| scenario firing limited per client (`PRISM_SCENARIO_COOLDOWN`); client = right-most `X-Forwarded-For` entry | the proxy appends that entry, so a client cannot forge its way past the limit |
+| WebSocket clients capped (`PRISM_MAX_WS`) | bounds memory per instance |
+| startup refuses a paid LLM provider unless `PRISM_ALLOW_PAID_PROVIDER=1` | otherwise anonymous traffic spends your API budget |
+| alerts table capped at `PRISM_MAX_ALERTS`, orphaned incidents pruned | SQLite cannot grow without bound on a long-running instance |
+| request body capped at 1 MB; CSP, `nosniff`, `frame-ancestors 'none'` and related headers on every response | standard web hardening for the dashboard and API |
+
+**Persistence, honestly:** Render's free tier has no persistent disk, so the SQLite database
+lasts as long as the instance does, and it resets when the service redeploys or restarts after
+sleeping. That is fine for a demo fed by a synthetic generator. For durable storage, attach a
+Render disk (paid) at `/app/data`, or point `PRISM_DB` at a mounted volume elsewhere.
 
 ## Static demo
 
@@ -223,6 +258,14 @@ curl -X POST localhost:8000/api/ingest -H 'content-type: application/json' -d '{
 | `PRISM_CORRELATE_WINDOW` | `900` | incident correlation window (s) |
 | `PRISM_RATE` | `0.8` | synthetic alerts per second |
 | `PRISM_GENERATOR` | `1` | set `0` to accept only real ingest |
+| `PRISM_DB` | `data/prism.db` | SQLite database path |
+| `PRISM_PUBLIC` | `0` | harden for anonymous internet traffic (see [Deployment](#deployment)) |
+| `PRISM_CORS_ORIGINS` | `*` | comma-separated allowed origins for CORS and WebSocket |
+| `PRISM_INGEST_TOKEN` | — | bearer token required for `POST /api/ingest` in public mode |
+| `PRISM_MAX_ALERTS` | `0` | keep only the newest N alerts (`0` = unbounded) |
+| `PRISM_MAX_WS` | `200` | maximum concurrent WebSocket clients |
+| `PRISM_SCENARIO_COOLDOWN` | `3` | seconds between scenario fires per client (public mode) |
+| `PORT` | — | honoured when `PRISM_PORT` is unset (Render, Fly, Heroku-style hosts) |
 
 ---
 
@@ -260,6 +303,9 @@ labelled.
   claim a benchmark result.
 - The synthetic generator is a demo source. Real deployments ingest through
   `POST /api/ingest`.
+- Rate limiting and the WebSocket cap are in-memory, so they apply per instance.
+  Scaling past one instance would need a shared store (Redis) for both, and a
+  shared database in place of SQLite.
 
 ## Layout
 

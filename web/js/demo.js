@@ -41,7 +41,12 @@ export class Replay {
     // pre-roll a few seconds so a fresh visitor does not land on an empty screen
     this.clock = Math.min(8, this.duration);
     this.drain();
-    setInterval(() => this.tick(), 100);
+    this.timer = setInterval(() => this.tick(), 100);
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    this.burstQueue = [];
   }
 
   tick() {
