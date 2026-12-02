@@ -1,4 +1,8 @@
 import { FlowCanvas } from './flow.js';
+import { Replay, loadRecording } from './demo.js';
+
+// Relative paths so the same page works behind FastAPI and on GitHub Pages.
+const DEMO_RECORDING = 'static/demo/recording.json';
 
 const SEVS = ['critical', 'high', 'medium', 'low', 'info'];
 const SEV_COLOR = {
@@ -25,16 +29,62 @@ const state = {
 };
 
 let flow;
+let replay = null; // set when running the static demo
 
 /* ------------------------------------------------------------------ init */
-function init() {
+async function init() {
   flow = new FlowCanvas($('#flowCanvas'));
   bindUI();
-  connect();
-  loadScenarios();
-  setInterval(refreshStats, 4000);
   setInterval(renderRate, 1000);
-  refreshStats();
+
+  if (await backendUp()) {
+    connect();
+    loadScenarios();
+    setInterval(refreshStats, 4000);
+    refreshStats();
+  } else {
+    await startDemo();
+  }
+}
+
+/* A backend is "up" if /api/health answers. ?demo forces the replay. */
+async function backendUp() {
+  if (new URLSearchParams(location.search).has('demo')) return false;
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 2500);
+    const r = await fetch('api/health', { cache: 'no-store', signal: ctl.signal });
+    clearTimeout(timer);
+    if (!r.ok) return false;
+    const d = await r.json();
+    return d && d.status === 'ok';
+  } catch (e) {
+    return false;
+  }
+}
+
+async function startDemo() {
+  const chip = $('#modeChip');
+  chip.hidden = false;
+  try {
+    const rec = await loadRecording(DEMO_RECORDING);
+    replay = new Replay(rec, {
+      onHello: (h) => {
+        $('#providerChip').innerHTML = `provider <b>${esc(h.provider)}</b> · ${esc(h.model)}`;
+        $('#gateChip').innerHTML = `gate <b>${h.gate_min_score}</b>`;
+      },
+      onAlert,
+      onIncident,
+      onStats: applyStats,
+    });
+    $('#scenarioCount').textContent = `${rec.scenarios.length} scenarios · replaying a recorded pipeline run`;
+    state.connected = true;
+    paintLive();
+    replay.start();
+  } catch (e) {
+    $('#liveText').textContent = 'demo unavailable';
+    $('#liveDot').classList.add('down');
+  }
 }
 
 function bindUI() {
@@ -56,15 +106,22 @@ function bindUI() {
 }
 
 async function fire(name) {
-  try { await fetch(`/api/scenarios/${name}`, { method: 'POST' }); }
+  if (replay) { replay.fire(name); return; }
+  try { await fetch(`api/scenarios/${name}`, { method: 'POST' }); }
   catch (e) { /* transient */ }
 }
 
 async function togglePause() {
   const b = $('#btnPause');
+  if (replay) {
+    const paused = replay.togglePause();
+    b.dataset.paused = paused ? '1' : '';
+    b.textContent = paused ? 'resume feed' : 'pause feed';
+    return;
+  }
   const stopping = !b.dataset.paused;
   try {
-    await fetch(`/api/generator/${stopping ? 'stop' : 'start'}`, { method: 'POST' });
+    await fetch(`api/generator/${stopping ? 'stop' : 'start'}`, { method: 'POST' });
     b.dataset.paused = stopping ? '1' : '';
     b.textContent = stopping ? 'resume feed' : 'pause feed';
   } catch (e) { /* transient */ }
@@ -72,7 +129,7 @@ async function togglePause() {
 
 async function loadScenarios() {
   try {
-    const r = await fetch('/api/scenarios');
+    const r = await fetch('api/scenarios');
     const d = await r.json();
     $('#scenarioCount').textContent = `${d.scenarios.length} scenarios`;
   } catch (e) { /* optional */ }
@@ -106,6 +163,7 @@ function connect() {
 function paintLive() {
   const d = $('#liveDot'), t = $('#liveText');
   d.classList.toggle('down', !state.connected);
+  if (replay) { t.textContent = 'recorded replay'; return; }
   t.textContent = state.connected ? 'live' : 'reconnecting';
 }
 
@@ -129,12 +187,16 @@ function onIncident(inc) {
 /* ----------------------------------------------------------- stats */
 async function refreshStats() {
   try {
-    const r = await fetch('/api/stats');
-    state.stats = await r.json();
-    renderStats();
-    renderDist();
-    renderTech();
+    const r = await fetch('api/stats');
+    applyStats(await r.json());
   } catch (e) { /* transient */ }
+}
+
+function applyStats(d) {
+  state.stats = d;
+  renderStats();
+  renderDist();
+  renderTech();
 }
 
 function tween(el, to, fmt = (v) => v) {

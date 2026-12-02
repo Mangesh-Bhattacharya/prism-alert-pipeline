@@ -1,0 +1,64 @@
+name: Deploy dashboard demo to GitHub Pages
+
+# GitHub Pages only serves static files, so the dashboard runs here in demo
+# mode: it replays web/demo/recording.json, a recording of a real pipeline run
+# (scripts/record_demo.py). The recording is refreshed on every deploy so the
+# public demo always reflects the current pipeline code.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install PRISM
+        run: pip install -e ".[dev]"
+
+      - name: Run tests
+        run: pytest -q
+
+      - name: Record a fresh pipeline run (offline rules provider, no API key)
+        run: python scripts/record_demo.py --seconds 90
+
+      - name: Assemble static site
+        run: |
+          mkdir -p _site/static
+          cp web/index.html _site/index.html
+          cp -r web/css web/js web/demo _site/static/
+          cp -r docs _site/docs
+          touch _site/.nojekyll
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
