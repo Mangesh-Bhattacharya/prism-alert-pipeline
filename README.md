@@ -3,6 +3,10 @@
 Real-time triage for SOC alerts: deterministic scoring first, an LLM second,
 and a safety layer that assumes the model can be lied to.
 
+**[Live demo →](https://mangesh-bhattacharya.github.io/prism-alert-pipeline/)** — the dashboard replaying a
+recorded run of the real pipeline (GitHub Pages is static, so there is no backend there; see
+[Static demo](#static-demo)). Run `prism serve` locally for the live version.
+
 ![dashboard](docs/dashboard.png)
 
 ---
@@ -68,6 +72,20 @@ $ prism evaluate
 ```
 
 ---
+
+## Static demo
+
+The public demo is the same dashboard in replay mode. When `api/health` does not answer
+(or the URL has `?demo`), it loads `web/demo/recording.json` and replays it: every alert,
+verdict, clamp and incident in it was produced by the actual pipeline, only the timestamps
+are moved to now. The **inject attack** and **exfil chain** buttons replay those scenarios
+as recorded in isolation.
+
+```bash
+python scripts/record_demo.py --seconds 90   # re-record against the current code
+```
+
+`.github/workflows/pages.yml` runs the tests, re-records, and deploys on every push to `main`.
 
 ## Quick start
 

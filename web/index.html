@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PRISM — LLM-enriched alert pipeline</title>
 <meta name="description" content="Real-time security alert triage pipeline with LLM enrichment and prompt-injection defence.">
-<link rel="stylesheet" href="/static/css/app.css">
+<link rel="stylesheet" href="static/css/app.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='11' fill='none' stroke='%2300a888' stroke-width='3'/></svg>">
 </head>
 <body>
@@ -18,6 +18,7 @@
     </div>
     <div class="live"><span class="dot" id="liveDot"></span><span id="liveText">connecting</span></div>
     <span class="spacer"></span>
+    <span class="chip demo" id="modeChip" hidden title="No backend is running here. This page replays a recording of a real PRISM run made by scripts/record_demo.py. Run it locally with: pip install -e . && prism serve">demo <b>recorded run</b></span>
     <span class="chip" id="providerChip">provider <b>—</b></span>
     <span class="chip" id="gateChip">gate <b>—</b></span>
     <span class="chip" id="queueChip">queue <b>0</b></span>
@@ -104,6 +105,6 @@
 </aside>
 
 <button id="closeDrawer" style="display:none"></button>
-<script type="module" src="/static/js/app.js"></script>
+<script type="module" src="static/js/app.js"></script>
 </body>
 </html>
