@@ -19,6 +19,12 @@ concurrency:
   group: pages
   cancel-in-progress: true
 
+env:
+  # URL of the hosted backend (see render.yaml). The dashboard plays the recording
+  # while it wakes, then switches to the live stream. Override with a repository
+  # variable named PRISM_API_URL; leave empty for a replay-only site.
+  PRISM_API_URL: ${{ vars.PRISM_API_URL || '' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -43,6 +49,10 @@ jobs:
         run: |
           mkdir -p _site/static
           cp web/index.html _site/index.html
+          if [ -n "$PRISM_API_URL" ]; then
+            sed -i "s|<meta name=\"prism-api\" content=\"\">|<meta name=\"prism-api\" content=\"${PRISM_API_URL}\">|" _site/index.html
+            grep -q "content=\"${PRISM_API_URL}\"" _site/index.html
+          fi
           cp -r web/css web/js web/demo _site/static/
           cp -r docs _site/docs
           touch _site/.nojekyll

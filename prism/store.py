@@ -54,7 +54,9 @@ CREATE TABLE IF NOT EXISTS incidents (
 
 
 class Store:
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, max_alerts: int = 0) -> None:
+        self.max_alerts = max_alerts          # 0 = keep everything
+        self._saves = 0
         if path != ":memory:":
             os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
         self.conn = sqlite3.connect(path, check_same_thread=False)
@@ -91,7 +93,19 @@ class Store:
         with self._lock:
             self.conn.execute(
                 "INSERT OR REPLACE INTO alerts VALUES (" + ",".join("?" * 23) + ")", row)
+            self._saves += 1
+            if self.max_alerts and self._saves % 100 == 0:
+                self._prune_locked()
             self.conn.commit()
+
+    def _prune_locked(self) -> None:
+        """Retention for long-running public deployments: keep the newest N alerts."""
+        self.conn.execute(
+            "DELETE FROM alerts WHERE id IN (SELECT id FROM alerts "
+            "ORDER BY received_at DESC LIMIT -1 OFFSET ?)", (self.max_alerts,))
+        self.conn.execute(
+            "DELETE FROM incidents WHERE id NOT IN "
+            "(SELECT DISTINCT incident_id FROM alerts WHERE incident_id IS NOT NULL)")
 
     def save_incident(self, inc: Incident) -> None:
         with self._lock:

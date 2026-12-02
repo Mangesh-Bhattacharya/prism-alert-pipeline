@@ -368,3 +368,5 @@ main { flex: 1 1 auto; display: grid; grid-template-columns: minmax(0,1.55fr) mi
 /* static demo (GitHub Pages): make it obvious this is a replay, not a live backend */
 .chip[hidden] { display: none; }
 .chip.demo { border-color: var(--accent); cursor: help; }
+.chip.waking { border-color: var(--sev-medium); cursor: progress; }
+.chip.live { border-color: var(--accent); cursor: help; }
