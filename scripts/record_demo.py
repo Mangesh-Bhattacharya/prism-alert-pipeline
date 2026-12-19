@@ -143,7 +143,8 @@ def main() -> None:
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(data, separators=(",", ":"), default=str))
+    out.write_text(json.dumps(data, separators=(",", ":"), default=str),
+                   encoding="utf-8")
     alerts = sum(1 for m in data["timeline"] if m["type"] == "alert")
     print(f"recorded {alerts} alerts, {len(data['stats'])} stats snapshots, "
           f"bursts: {', '.join(f'{k}={len(v)}' for k, v in data['bursts'].items())} -> {out}")

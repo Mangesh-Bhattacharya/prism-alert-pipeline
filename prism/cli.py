@@ -5,7 +5,21 @@ import argparse
 import sys
 
 
+def _utf8_stdio() -> None:
+    """The evaluate report uses box-drawing/check characters that the
+    default Windows console encoding (cp1252) cannot encode, which crashed
+    `prism evaluate` with UnicodeEncodeError. Force UTF-8 output."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (ValueError, OSError):
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_stdio()
     p = argparse.ArgumentParser(prog="prism", description="LLM-enriched alert triage pipeline")
     sub = p.add_subparsers(dest="cmd", required=True)
 
