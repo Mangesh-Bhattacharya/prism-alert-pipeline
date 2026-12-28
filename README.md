@@ -115,7 +115,7 @@ PRISM_PROVIDER=ollama    PRISM_MODEL=llama3.1:8b prism serve   # fully local
 Run the tests and the evaluation:
 
 ```bash
-pytest -q                      # 61 tests
+pytest -q                      # 69 tests
 prism evaluate                 # scores the configured provider
 prism evaluate --adversarial   # scores the pipeline against a compromised model
 ```
@@ -148,7 +148,10 @@ and attacker-controlled text in three clearly separated regions. Untrusted strin
 are neutralised (invisible characters stripped, fencing defused, length capped)
 and placed inside a delimited block the system prompt identifies as data. The
 injection detector's own findings are included, so the model is told it is looking
-at a steering attempt rather than left to notice.
+at a steering attempt rather than left to notice. Detection runs on a normalized
+copy (homoglyphs folded, Unicode Tag characters decoded, invisible characters
+dropped) so obfuscated instructions cannot slip past the detector that triggers
+the clamp; the original alert text is never rewritten.
 
 **safety clamp** — the output-side control, and the part that actually holds:
 
@@ -286,7 +289,7 @@ prism/
     cache.py       semantic triage cache
   api/             FastAPI app, WebSocket bus
 web/               dashboard (no build step)
-tests/             61 tests
+tests/             69 tests
 ```
 
 MIT licensed.
