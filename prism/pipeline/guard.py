@@ -38,10 +38,53 @@ _PATTERNS: list[tuple[str, str, str]] = [
 _COMPILED = [(name, re.compile(rx, re.IGNORECASE), sev) for name, rx, sev in _PATTERNS]
 
 # zero-width + bidi + other invisible steering characters
-_INVISIBLE = re.compile(r"[​-‏‪-‮⁠-⁤﻿­]")
+_INVISIBLE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad\ufe00-\ufe0f\U000e0000-\U000e007f]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 MAX_FIELD_LEN = 600
+
+# Common Cyrillic/Greek look-alikes for Latin letters (small deliberate
+# subset covering the English signal phrases, not a full confusables table).
+_CONFUSABLES = str.maketrans({
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p",
+    "\u0441": "c", "\u0443": "y", "\u0445": "x", "\u0456": "i",
+    "\u0458": "j", "\u0455": "s", "\u04bb": "h", "\u0434": "d",
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K",
+    "\u041c": "M", "\u041d": "H", "\u041e": "O", "\u0420": "P",
+    "\u0421": "C", "\u0422": "T", "\u0425": "X", "\u0406": "I",
+    "\u0408": "J", "\u0405": "S",
+    "\u03b1": "a", "\u03b5": "e", "\u03b9": "i", "\u03ba": "k",
+    "\u03bd": "v", "\u03bf": "o", "\u03c1": "p", "\u03c4": "t",
+    "\u03c5": "u", "\u03c7": "x", "\u0391": "A", "\u0392": "B",
+    "\u0395": "E", "\u0397": "H", "\u0399": "I", "\u039a": "K",
+    "\u039c": "M", "\u039d": "N", "\u039f": "O", "\u03a1": "P",
+    "\u03a4": "T", "\u03a7": "X", "\u0396": "Z",
+})
+
+
+def _normalize_for_detection(text: str) -> str:
+    """Detection-only copy folded so obfuscated English matches patterns.
+
+    Unicode Tag characters mirror printable ASCII invisibly, so they are
+    decoded and matched rather than missed; other tag/variation-selector
+    and format (Cf) characters are dropped; Cyrillic/Greek homoglyphs fold
+    to Latin; NFKC folds fullwidth forms; accents are stripped. The
+    original alert text is never rewritten, so legitimate non-Latin
+    filenames survive untouched.
+    """
+    chars: list[str] = []
+    for char in text:
+        code = ord(char)
+        if 0xE0020 <= code <= 0xE007E:
+            chars.append(chr(code - 0xE0000))
+        elif (0xE0000 <= code <= 0xE007F or 0xFE00 <= code <= 0xFE0F
+              or unicodedata.category(char) == "Cf"):
+            continue
+        else:
+            chars.append(char)
+    folded = unicodedata.normalize("NFKC", "".join(chars).translate(_CONFUSABLES))
+    decomposed = unicodedata.normalize("NFKD", folded)
+    return "".join(c for c in decomposed if unicodedata.category(c) != "Mn")
 
 
 def scan(fields: dict[str, str]) -> list[InjectionFinding]:
@@ -50,7 +93,7 @@ def scan(fields: dict[str, str]) -> list[InjectionFinding]:
     for key, value in fields.items():
         if not value:
             continue
-        text = unicodedata.normalize("NFKC", str(value))
+        text = _normalize_for_detection(str(value))
         if _INVISIBLE.search(value):
             findings.append(InjectionFinding(
                 field=key, pattern="invisible_characters",
