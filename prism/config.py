@@ -50,7 +50,22 @@ class Settings:
     generator_enabled: bool = field(default_factory=lambda: _b("PRISM_GENERATOR", True))
     seed: int = field(default_factory=lambda: _i("PRISM_SEED", 0))
     host: str = field(default_factory=lambda: os.getenv("PRISM_HOST", "127.0.0.1"))
-    port: int = field(default_factory=lambda: _i("PRISM_PORT", 8000))
+    # PORT is what most hosts (Render, Fly, Heroku-style) inject
+    port: int = field(default_factory=lambda: _i("PRISM_PORT", _i("PORT", 8000)))
+
+    # --- public deployment -------------------------------------------
+    # PRISM_PUBLIC=1 hardens the API for anonymous internet traffic: shared
+    # generator controls are disabled, ingest needs a bearer token, scenario
+    # firing is rate-limited per client, WebSocket origins and client count
+    # are checked, and the alerts table is capped.
+    public_mode: bool = field(default_factory=lambda: _b("PRISM_PUBLIC", False))
+    cors_origins: list[str] = field(default_factory=lambda: [
+        o.strip().rstrip("/") for o in os.getenv("PRISM_CORS_ORIGINS", "*").split(",") if o.strip()])
+    ingest_token: str = field(default_factory=lambda: os.getenv("PRISM_INGEST_TOKEN", ""))
+    allow_paid_provider: bool = field(default_factory=lambda: _b("PRISM_ALLOW_PAID_PROVIDER", False))
+    max_alerts: int = field(default_factory=lambda: _i("PRISM_MAX_ALERTS", 0))   # 0 = unbounded
+    max_ws_clients: int = field(default_factory=lambda: _i("PRISM_MAX_WS", 200))
+    scenario_cooldown_s: float = field(default_factory=lambda: _f("PRISM_SCENARIO_COOLDOWN", 3.0))
 
 
 settings = Settings()

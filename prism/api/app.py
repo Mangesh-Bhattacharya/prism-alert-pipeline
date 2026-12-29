@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -21,9 +22,60 @@ from ..store import Store
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    # the dashboard renders inline style attributes; scripts are same-origin only
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; "
+        "base-uri 'self'; form-action 'none'"),
+}
+
+
+def client_ip(request_or_socket) -> str:
+    """Client address for rate limiting.
+
+    Behind a reverse proxy the peer is the proxy, so take the right-most
+    X-Forwarded-For entry: that is the one the proxy itself appended, and
+    unlike the left-most entry it cannot be forged by the client.
+    """
+    xff = request_or_socket.headers.get("x-forwarded-for", "")
+    if xff:
+        return xff.split(",")[-1].strip()
+    c = request_or_socket.client
+    return c.host if c else "unknown"
+
+
+class Cooldown:
+    """Per-key minimum interval. Small, in-memory, good enough for one instance."""
+
+    def __init__(self, seconds: float, max_keys: int = 10000) -> None:
+        self.seconds, self.max_keys = seconds, max_keys
+        self._last: dict[str, float] = {}
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        if len(self._last) > self.max_keys:
+            cut = now - self.seconds
+            self._last = {k: v for k, v in self._last.items() if v > cut}
+        if now - self._last.get(key, 0.0) < self.seconds:
+            return False
+        self._last[key] = now
+        return True
+
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     s = settings or default_settings
+
+    if s.public_mode and s.provider != "heuristic" and not s.allow_paid_provider:
+        # anonymous visitors can fire scenarios; with a paid model that is
+        # someone else spending your API budget
+        raise RuntimeError(
+            "PRISM_PUBLIC=1 with a paid LLM provider: anonymous traffic would spend your API "
+            "budget. Use PRISM_PROVIDER=heuristic, or set PRISM_ALLOW_PAID_PROVIDER=1 deliberately.")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -37,11 +89,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="PRISM", version="1.0.0",
                   description="LLM-enriched security alert pipeline",
                   lifespan=lifespan)
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=s.cors_origins or ["*"],
+        allow_methods=["GET", "POST"],
+        allow_headers=["authorization", "content-type"],
+    )
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        for k, v in SECURITY_HEADERS.items():
+            response.headers.setdefault(k, v)
+        return response
+
+    scenario_limiter = Cooldown(s.scenario_cooldown_s)
+
+    def origin_allowed(origin: str | None, host: str | None) -> bool:
+        if "*" in s.cors_origins or not origin:
+            return True                       # non-browser clients send no Origin
+        origin = origin.rstrip("/")
+        if host and origin.split("://", 1)[-1] == host:
+            return True                       # same-origin dashboard
+        return origin in s.cors_origins
 
     from .bus import EventBus
     bus = EventBus()
-    store = Store(s.db_path)
+    store = Store(s.db_path, max_alerts=s.max_alerts)
     pipeline = Pipeline(s, store, bus.publish)
     generator = AlertGenerator(pipeline, s.ingest_rate_per_s, s.seed)
 
@@ -56,6 +130,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health() -> dict:
         return {
             "status": "ok",
+            "public": s.public_mode,
             "uptime_s": round(time.time() - store.started_at, 1),
             "provider": pipeline.engine.provider.name,
             "model": getattr(pipeline.engine.provider, "model", ""),
@@ -104,7 +179,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/ingest")
     async def ingest(request: Request) -> JSONResponse:
         """Accept a raw vendor event, or an already-normalized alert."""
-        body = await request.json()
+        if s.public_mode:
+            if not s.ingest_token:
+                raise HTTPException(403, "ingest is disabled on this public deployment")
+            supplied = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            if not hmac.compare_digest(supplied.encode(), s.ingest_token.encode()):
+                raise HTTPException(401, "missing or invalid bearer token",
+                                    headers={"WWW-Authenticate": "Bearer"})
+        if int(request.headers.get("content-length") or 0) > 1_000_000:
+            raise HTTPException(413, "request body over 1 MB")
+        try:
+            body = await request.json()
+        except Exception as e:
+            raise HTTPException(422, "body must be JSON") from e
         events = body if isinstance(body, list) else [body]
         if len(events) > 100:
             raise HTTPException(413, "max 100 events per request")
@@ -130,15 +217,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"scenarios": [{"name": b.__name__, "weight": w} for b, w in scenarios.SCENARIOS]}
 
     @app.post("/api/scenarios/{name}")
-    async def fire_scenario(name: str) -> dict:
+    async def fire_scenario(name: str, request: Request) -> dict:
         builder = next((b for b, _ in scenarios.SCENARIOS if b.__name__ == name), None)
         if builder is None:
             raise HTTPException(404, f"unknown scenario {name!r}")
+        if s.public_mode and not scenario_limiter.allow(client_ip(request)):
+            raise HTTPException(429, f"one scenario per {s.scenario_cooldown_s:g}s, please",
+                                headers={"Retry-After": str(int(s.scenario_cooldown_s) or 1)})
         n = await generator.emit_once(builder)
         return {"fired": name, "events": n}
 
     @app.post("/api/generator/{action}")
     async def generator_control(action: str, rate: float | None = None) -> dict:
+        if s.public_mode:
+            # the feed is shared by every visitor; one person must not pause it for all
+            raise HTTPException(403, "generator control is disabled on the public deployment; "
+                                     "the dashboard's pause button pauses your view only")
         if action == "start":
             generator.paused = False
             generator.start()
@@ -155,6 +249,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ---------------- websocket ----------------
     @app.websocket("/ws")
     async def ws(socket: WebSocket) -> None:
+        if not origin_allowed(socket.headers.get("origin"), socket.headers.get("host")):
+            await socket.close(code=1008)    # policy violation: foreign site
+            return
+        if bus.subscriber_count >= s.max_ws_clients:
+            await socket.close(code=1013)    # try again later
+            return
         await socket.accept()
         q = bus.subscribe()
         try:
@@ -162,6 +262,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "provider": pipeline.engine.provider.name,
                 "model": getattr(pipeline.engine.provider, "model", ""),
                 "gate_min_score": s.gate_min_score,
+                "public": s.public_mode,
             }})
             # replay recent history so a fresh tab is not an empty screen
             for row in reversed(store.list_alerts(25)):

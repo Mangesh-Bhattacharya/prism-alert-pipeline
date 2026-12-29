@@ -1,0 +1,24 @@
+# One-click deploy of the PRISM backend to Render's free tier.
+# Render dashboard -> New -> Blueprint -> pick this repo, or use the
+# "Deploy to Render" button in the README.
+services:
+  - type: web
+    name: prism-alert-pipeline
+    runtime: docker
+    plan: free
+    region: ohio
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PRISM_PUBLIC          # harden for anonymous internet traffic
+        value: "1"
+      - key: PRISM_PROVIDER        # offline rules engine: no API key, no cost
+        value: heuristic
+      - key: PRISM_CORS_ORIGINS    # the GitHub Pages dashboard
+        value: https://mangesh-bhattacharya.github.io
+      - key: PRISM_MAX_ALERTS      # retention cap for the SQLite store
+        value: "5000"
+      - key: PRISM_RATE
+        value: "0.8"
+      - key: PRISM_INGEST_TOKEN    # bearer token for POST /api/ingest; read it in the Render dashboard
+        generateValue: true

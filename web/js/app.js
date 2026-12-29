@@ -4,6 +4,16 @@ import { Replay, loadRecording } from './demo.js';
 // Relative paths so the same page works behind FastAPI and on GitHub Pages.
 const DEMO_RECORDING = 'static/demo/recording.json';
 
+// Where the backend lives. Empty = same origin (prism serve). On GitHub Pages
+// the deploy workflow writes the hosted backend's URL into this meta tag.
+const API_BASE = (() => {
+  const v = (document.querySelector('meta[name="prism-api"]')?.content || '').trim();
+  return v ? v.replace(/\/?$/, '/') : '';
+})();
+const REMOTE = API_BASE !== '';
+const api = (path) => (REMOTE ? new URL(path, API_BASE).href : path);
+const WAKE_TIMEOUT_MS = 150000;   // free-tier hosts sleep; a cold start can take a minute or more
+
 const SEVS = ['critical', 'high', 'medium', 'low', 'info'];
 const SEV_COLOR = {
   info: 'var(--sev-info)', low: 'var(--sev-low)', medium: 'var(--sev-medium)',
@@ -26,6 +36,8 @@ const state = {
   selected: null,
   connected: false,
   minuteWindow: [],
+  localPause: false,   // public backend: pause this viewer's stream only
+  publicBackend: false,
 };
 
 let flow;
@@ -37,23 +49,63 @@ async function init() {
   bindUI();
   setInterval(renderRate, 1000);
 
-  if (await backendUp()) {
-    connect();
-    loadScenarios();
-    setInterval(refreshStats, 4000);
-    refreshStats();
-  } else {
-    await startDemo();
+  const forced = new URLSearchParams(location.search).has('demo');
+  if (!forced && await backendUp()) {
+    startLive();
+    return;
   }
+  await startDemo();
+  if (!forced && REMOTE) wakeBackend();
+}
+
+let liveStarted = false;
+function startLive() {
+  if (liveStarted) return;
+  liveStarted = true;
+  connect();
+  loadScenarios();
+  setInterval(refreshStats, 4000);
+  refreshStats();
+}
+
+/* The hosted backend sleeps when idle. Play the recording while it boots,
+   then hand over to the real stream as soon as it answers. */
+async function wakeBackend() {
+  setModeChip('waking', 'starting backend…',
+    `Replaying a recording while the live backend at ${API_BASE} starts up (free hosting sleeps when idle).`);
+  const t0 = Date.now();
+  while (Date.now() - t0 < WAKE_TIMEOUT_MS) {
+    if (await backendUp(8000)) { switchToLive(); return; }
+    await new Promise((r) => setTimeout(r, 4000));
+  }
+  setModeChip('demo', 'recorded run',
+    'The live backend did not answer, so this is a replay of a recorded run. Reload to try again.');
+}
+
+function switchToLive() {
+  if (replay) { replay.stop(); replay = null; }
+  state.alerts = [];
+  state.incidents = [];
+  state.minuteWindow = [];
+  renderStream();
+  renderIncidents();
+  startLive();
+}
+
+function setModeChip(kind, label, title) {
+  const chip = $('#modeChip');
+  chip.hidden = false;
+  chip.className = `chip ${kind}`;
+  chip.innerHTML = `${kind === 'live' ? 'live' : 'demo'} <b>${esc(label)}</b>`;
+  chip.title = title;
 }
 
 /* A backend is "up" if /api/health answers. ?demo forces the replay. */
-async function backendUp() {
-  if (new URLSearchParams(location.search).has('demo')) return false;
+async function backendUp(timeoutMs = 2500) {
   try {
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 2500);
-    const r = await fetch('api/health', { cache: 'no-store', signal: ctl.signal });
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    const r = await fetch(api('api/health'), { cache: 'no-store', signal: ctl.signal });
     clearTimeout(timer);
     if (!r.ok) return false;
     const d = await r.json();
@@ -64,8 +116,8 @@ async function backendUp() {
 }
 
 async function startDemo() {
-  const chip = $('#modeChip');
-  chip.hidden = false;
+  setModeChip('demo', 'recorded run',
+    'No backend is reachable, so this replays a recording of a real PRISM run (scripts/record_demo.py).');
   try {
     const rec = await loadRecording(DEMO_RECORDING);
     replay = new Replay(rec, {
@@ -107,7 +159,10 @@ function bindUI() {
 
 async function fire(name) {
   if (replay) { replay.fire(name); return; }
-  try { await fetch(`api/scenarios/${name}`, { method: 'POST' }); }
+  try {
+    const r = await fetch(api(`api/scenarios/${name}`), { method: 'POST' });
+    if (r.status === 429) flashHint('one scenario every few seconds on the public backend');
+  }
   catch (e) { /* transient */ }
 }
 
@@ -119,9 +174,16 @@ async function togglePause() {
     b.textContent = paused ? 'resume feed' : 'pause feed';
     return;
   }
+  if (state.publicBackend) {
+    // the feed is shared with every visitor, so pause only this view
+    state.localPause = !state.localPause;
+    b.dataset.paused = state.localPause ? '1' : '';
+    b.textContent = state.localPause ? 'resume feed' : 'pause feed';
+    return;
+  }
   const stopping = !b.dataset.paused;
   try {
-    await fetch(`api/generator/${stopping ? 'stop' : 'start'}`, { method: 'POST' });
+    await fetch(api(`api/generator/${stopping ? 'stop' : 'start'}`), { method: 'POST' });
     b.dataset.paused = stopping ? '1' : '';
     b.textContent = stopping ? 'resume feed' : 'pause feed';
   } catch (e) { /* transient */ }
@@ -129,7 +191,7 @@ async function togglePause() {
 
 async function loadScenarios() {
   try {
-    const r = await fetch('api/scenarios');
+    const r = await fetch(api('api/scenarios'));
     const d = await r.json();
     $('#scenarioCount').textContent = `${d.scenarios.length} scenarios`;
   } catch (e) { /* optional */ }
@@ -137,8 +199,10 @@ async function loadScenarios() {
 
 /* ------------------------------------------------------- websocket */
 function connect() {
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  const wsUrl = REMOTE
+    ? api('ws').replace(/^http/, 'ws')
+    : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+  const ws = new WebSocket(wsUrl);
 
   ws.onopen = () => { state.connected = true; paintLive(); };
   ws.onclose = () => {
@@ -154,6 +218,11 @@ function connect() {
     else if (msg.type === 'hello') {
       $('#providerChip').innerHTML = `provider <b>${esc(msg.data.provider)}</b> · ${esc(msg.data.model)}`;
       $('#gateChip').innerHTML = `gate <b>${msg.data.gate_min_score}</b>`;
+      state.publicBackend = !!msg.data.public;
+      if (REMOTE) {
+        setModeChip('live', 'backend',
+          `Connected to the PRISM backend at ${API_BASE}. Alerts, verdicts and incidents are produced and stored there in real time.`);
+      }
     } else if (msg.type === 'stats') {
       state.stats = msg.data; renderStats();
     }
@@ -167,8 +236,16 @@ function paintLive() {
   t.textContent = state.connected ? 'live' : 'reconnecting';
 }
 
+function flashHint(text) {
+  const el = $('#scenarioCount');
+  const prev = el.textContent;
+  el.textContent = text;
+  setTimeout(() => { el.textContent = prev; }, 2500);
+}
+
 /* ---------------------------------------------------------- events */
 function onAlert(a) {
+  if (state.localPause) return;
   state.alerts.unshift(a);
   if (state.alerts.length > 160) state.alerts.pop();
   state.minuteWindow.push(Date.now());
@@ -187,7 +264,7 @@ function onIncident(inc) {
 /* ----------------------------------------------------------- stats */
 async function refreshStats() {
   try {
-    const r = await fetch('api/stats');
+    const r = await fetch(api('api/stats'));
     applyStats(await r.json());
   } catch (e) { /* transient */ }
 }
